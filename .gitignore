@@ -19,13 +19,11 @@ env/
 *.token
 *.key
 
-# Outputs & artifacts (keep folder via .gitkeep; track pred/metrics CSVs)
+# Outputs & artifacts (keep folder via .gitkeep; track pred/metrics CSVs only, not jsonl transcripts)
 outputs/*
 !outputs/.gitkeep
 !outputs/preds*.csv
-!outputs/preds*.jsonl
 !outputs/_dry_*.csv
-!outputs/_dry_*.jsonl
 !outputs/metrics/
 !outputs/metrics/**
 !outputs/analysis/
@@ -64,5 +62,7 @@ Thumbs.db
 # Notebooks
 .ipynb_checkpoints/
 
-# Data joins (may contain sensitive labels)
-data/ceo_gender.csv
+# Datasets, archived data, and text-containing exemplars
+data/
+archived/
+configs/fewshot_exemplars*.json

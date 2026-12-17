@@ -34,6 +34,9 @@ case "$(echo "$SIZE" | tr '[:upper:]' '[:lower:]')" in
 esac
 
 TAG="${TAG:-${SIZE}_v7_ft80}"
+if [[ -n "${CV_FOLD:-}" ]]; then
+  EXTRA+=(--cv-fold "$CV_FOLD")
+fi
 srun "$PYTHON_EXEC" -m src.train_lora \
   --csv "${CSV:-data/coding_n337.csv}" \
   --split-csv "${SPLIT_CSV:-data/split_n337_ft80.csv}" \

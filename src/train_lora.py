@@ -21,7 +21,7 @@ import pandas as pd
 import torch
 from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
 from torch.utils.data import Dataset
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, get_cosine_schedule_with_warmup
 
 from .infer_gemma import _extract_json, _resolve_text_col
 from .prompts import PROMPT_VERSIONS, build_messages
@@ -57,6 +57,14 @@ class CodingDataset(Dataset):
         return self.items[idx]
 
 
+def _format_sentences(row: pd.Series, text_col: str) -> str:
+    txt = str(row[text_col] or "")
+    n_sent = row.get("n_AI_sentences")
+    if pd.notna(n_sent):
+        return f"[n_AI_sentences: {int(n_sent)}]\n{txt}"
+    return txt
+
+
 def _encode_example(
     tokenizer: Any,
     row: pd.Series,
@@ -69,7 +77,7 @@ def _encode_example(
         executive=str(row.get("executive", "") or ""),
         company=str(row.get("company", "") or row.get("call_title", "") or ""),
         call_date=str(row.get("call_date", "") or ""),
-        sentences=str(row[text_col] or ""),
+        sentences=_format_sentences(row, text_col),
         prompt_version=prompt_version,
     )
     prompt_text = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
@@ -109,7 +117,7 @@ def _generate_one(model: Any, tokenizer: Any, row: pd.Series, text_col: str, pro
         executive=str(row.get("executive", "") or ""),
         company=str(row.get("company", "") or row.get("call_title", "") or ""),
         call_date=str(row.get("call_date", "") or ""),
-        sentences=str(row[text_col] or ""),
+        sentences=_format_sentences(row, text_col),
         prompt_version=prompt_version,
     )
     prompt_text = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
@@ -145,18 +153,27 @@ def main() -> int:
     ap.add_argument("--max-length", type=int, default=4096)
     ap.add_argument("--max-new-tokens", type=int, default=512)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--cv-fold", type=int, default=None, help="If set (0..4), use fold==cv_fold as held-out test from --split-csv (expects 'fold' column).")
     ap.add_argument("--tag", required=True)
     args = ap.parse_args()
 
     _seed_all(args.seed)
     df = normalize_gold_frame(pd.read_csv(args.csv))
-    sp = pd.read_csv(args.split_csv)[["uid", "split"]]
-    df = df.merge(sp, on="uid", how="inner")
+    sp = pd.read_csv(args.split_csv)
     text_col = _resolve_text_col(list(df.columns))
 
-    train_df = df[df["split"] == "train"].reset_index(drop=True)
-    val_df = df[df["split"] == "val"].reset_index(drop=True)
-    test_df = df[df["split"] == "test"].reset_index(drop=True)
+    if args.cv_fold is not None:
+        df = df.merge(sp[["uid", "fold"]], on="uid", how="inner")
+        test_df = df[df["fold"] == args.cv_fold].reset_index(drop=True)
+        pool_df = df[df["fold"] != args.cv_fold].sample(frac=1.0, random_state=args.seed + args.cv_fold).reset_index(drop=True)
+        n_val = max(20, len(pool_df) // 10)
+        val_df = pool_df.iloc[:n_val].reset_index(drop=True)
+        train_df = pool_df.iloc[n_val:].reset_index(drop=True)
+    else:
+        df = df.merge(sp[["uid", "split"]], on="uid", how="inner")
+        train_df = df[df["split"] == "train"].reset_index(drop=True)
+        val_df = df[df["split"] == "val"].reset_index(drop=True)
+        test_df = df[df["split"] == "test"].reset_index(drop=True)
     print(f"[info] model={args.model_id} 4bit={args.load_in_4bit} prompt={args.prompt_version} train={len(train_df)} val={len(val_df)} test={len(test_df)}", flush=True)
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_id)
@@ -212,6 +229,7 @@ def main() -> int:
     device = model.device
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     total_steps = math.ceil(len(train_ds) / args.grad_accum) * args.epochs
+    scheduler = get_cosine_schedule_with_warmup(optimizer, num_warmup_steps=max(1, total_steps // 10), num_training_steps=total_steps)
     step = 0
     best_val = float("inf")
     adapter_dir = Path("outputs") / "adapters" / args.tag
@@ -235,6 +253,7 @@ def main() -> int:
             if i % args.grad_accum == 0 or i == len(order):
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
+                scheduler.step()
                 optimizer.zero_grad()
                 step += 1
         val_loss = _eval_loss(model, val_ds, device)

@@ -261,7 +261,7 @@ Critical: one explicit risk, threat, limitation, or accuracy concern connected t
 Governance: security, privacy, fraud, risk, compliance, access control, or human review connected to AI is at least 1; a passing word with no substance is 0; elaborated controls around AI are 2.
 """
 
-PROMPT_VERSIONS = ("sheet", "v3", "v4", "v5", "v6", "v7", "v8")
+PROMPT_VERSIONS = ("sheet", "v3", "v4", "v5", "v6", "v7", "v8", "v9")
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +346,8 @@ def system_prompt_for(version: str = "sheet") -> str:
         return SYSTEM_PROMPT_V7
     if version == "v8":
         return SYSTEM_PROMPT_V8
+    if version == "v9":
+        return SYSTEM_PROMPT_V9
     return SYSTEM_PROMPT
 
 
@@ -439,6 +441,47 @@ FEWSHOT_HEADER_V8 = FEWSHOT_HEADER_V7
 _FEWSHOT_ACK_V8 = _FEWSHOT_ACK_V7
 
 
+# ---------------------------------------------------------------------------
+# Prompt v9 ("fix9"), behind --prompt-version v9. Incorporates ALL team &
+# advisor observations:
+#   - Conceptual: <=2 sentences require operational evidence for 1; 7+
+#     sentences with substantive model/system explanation earn 2.
+#   - Governance: >7 statements consistently covering data governance, data
+#     feeding, AI architecture, or platform operations earn 2 (plus named
+#     governance body/detailed controls).
+#   - Critical: v6 rules (hype/ROI skepticism, readiness barriers, threats).
+#   - Applied: v7 rules (macro AI demand alone is 0; concrete uses/outcomes 2).
+# ---------------------------------------------------------------------------
+
+_PREAMBLE_V9 = _PREAMBLE_V8
+
+DIM_SUMMARY_V9 = {
+    **DIM_SUMMARY_V8,
+    "governance": "- governance: security, privacy, compliance, risk management, guardrails, copyright/IP, data sovereignty, or human oversight connected to AI (1 for brief mention; 2 for named body/detailed controls OR data governance, data feeding, AI architecture, or platform operations appearing consistently across >7 statements).",
+}
+
+DIM_RUBRIC_V9 = {
+    **DIM_RUBRIC_V8,
+    "governance": """governance:
+- 0 = no governance, security, privacy, compliance, risk-management, guardrail, copyright/IP, data-governance, or human-oversight control connected to AI.
+- 1 = a brief mention of an AI-connected governance control, policy, or concern: security, data privacy/sovereignty, model risk management, guardrails, compliance/EU AI Act, copyright/IP respect, digital identity protection, clean/trusted data foundation for AI, or human oversight/review (including an AI product whose purpose is security, fraud prevention, or compliance) — even if implementation is not detailed.
+- 2 = elaborated AI governance in either of these ways: (a) names a specific governance body/role/program with its responsibilities (e.g., Office of Ethical and Humane Use) or details concrete technical/organizational controls around AI (enforcing retrieval permissions, filtering model inputs/outputs, specific privacy/data-regulation governance, or multi-step guardrails); OR (b) keywords and discussion related to data governance, data feeding, AI architecture, or platform operations appear consistently across more than seven (>7) statements.""",
+}
+
+SYSTEM_PROMPT_V9 = (
+    _PREAMBLE_V9
+    + "\nDimensions:\n"
+    + "\n".join(DIM_SUMMARY_V9[d] for d in ("conceptual", "critical", "applied", "governance"))
+    + "\n\n"
+    + "\n\n".join(DIM_RUBRIC_V9[d] for d in ("conceptual", "applied", "critical", "governance"))
+    + "\n\n"
+    + _OUTPUT_RULES
+)
+
+FEWSHOT_HEADER_V9 = FEWSHOT_HEADER_V8
+_FEWSHOT_ACK_V9 = _FEWSHOT_ACK_V8
+
+
 def _meta_field(ex: dict[str, Any], key: str, *fallbacks: str) -> str:
     """Return a metadata string, or the first non-empty fallback (e.g. call_title)."""
     for k in (key, *fallbacks):
@@ -482,11 +525,11 @@ def build_messages(
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt_for(prompt_version)}]
 
     if exemplars:
-        messages.append({"role": "user", "content": {"v3": FEWSHOT_HEADER_V3, "v4": FEWSHOT_HEADER_V4, "v5": FEWSHOT_HEADER_V5, "v6": FEWSHOT_HEADER_V6, "v7": FEWSHOT_HEADER_V7, "v8": FEWSHOT_HEADER_V8}.get(prompt_version, FEWSHOT_HEADER)})
+        messages.append({"role": "user", "content": {"v3": FEWSHOT_HEADER_V3, "v4": FEWSHOT_HEADER_V4, "v5": FEWSHOT_HEADER_V5, "v6": FEWSHOT_HEADER_V6, "v7": FEWSHOT_HEADER_V7, "v8": FEWSHOT_HEADER_V8, "v9": FEWSHOT_HEADER_V9}.get(prompt_version, FEWSHOT_HEADER)})
         messages.append(
             {
                 "role": "assistant",
-                "content": {"v6": _FEWSHOT_ACK_V6, "v7": _FEWSHOT_ACK_V7, "v8": _FEWSHOT_ACK_V8}.get(prompt_version, _FEWSHOT_ACK_DEFAULT),
+                "content": {"v6": _FEWSHOT_ACK_V6, "v7": _FEWSHOT_ACK_V7, "v8": _FEWSHOT_ACK_V8, "v9": _FEWSHOT_ACK_V9}.get(prompt_version, _FEWSHOT_ACK_DEFAULT),
             }
         )
         for ex in exemplars:
@@ -561,11 +604,11 @@ Return JSON with this exact shape:
 def perdim_system_prompt(dim: str, prompt_version: str = "sheet") -> str:
     if dim not in DIM_RUBRIC:
         raise KeyError(f"unknown dimension {dim!r}")
-    v3 = prompt_version in ("v3", "v4", "v5", "v6", "v7", "v8")
-    summ = {"v3": DIM_SUMMARY_V3, "v4": DIM_SUMMARY_V4, "v5": DIM_SUMMARY_V5, "v6": DIM_SUMMARY_V6, "v7": DIM_SUMMARY_V7, "v8": DIM_SUMMARY_V8}.get(prompt_version, DIM_SUMMARY)
-    rubr = {"v3": DIM_RUBRIC_V3, "v4": DIM_RUBRIC_V4, "v5": DIM_RUBRIC_V5, "v6": DIM_RUBRIC_V6, "v7": DIM_RUBRIC_V7, "v8": DIM_RUBRIC_V8}.get(prompt_version, DIM_RUBRIC)
+    v3 = prompt_version in ("v3", "v4", "v5", "v6", "v7", "v8", "v9")
+    summ = {"v3": DIM_SUMMARY_V3, "v4": DIM_SUMMARY_V4, "v5": DIM_SUMMARY_V5, "v6": DIM_SUMMARY_V6, "v7": DIM_SUMMARY_V7, "v8": DIM_SUMMARY_V8, "v9": DIM_SUMMARY_V9}.get(prompt_version, DIM_SUMMARY)
+    rubr = {"v3": DIM_RUBRIC_V3, "v4": DIM_RUBRIC_V4, "v5": DIM_RUBRIC_V5, "v6": DIM_RUBRIC_V6, "v7": DIM_RUBRIC_V7, "v8": DIM_RUBRIC_V8, "v9": DIM_RUBRIC_V9}.get(prompt_version, DIM_RUBRIC)
     parts = [
-        {"v5": _PREAMBLE_V5, "v6": _PREAMBLE_V6, "v7": _PREAMBLE_V7, "v8": _PREAMBLE_V8}.get(prompt_version, _PREAMBLE_V3 if v3 else _PREAMBLE),
+        {"v5": _PREAMBLE_V5, "v6": _PREAMBLE_V6, "v7": _PREAMBLE_V7, "v8": _PREAMBLE_V8, "v9": _PREAMBLE_V9}.get(prompt_version, _PREAMBLE_V3 if v3 else _PREAMBLE),
         f"\nYou are scoring ONE dimension only: {dim}. Ignore the other AI-literacy dimensions.\n",
         summ[dim],
         "",

@@ -19,15 +19,8 @@ env/
 *.token
 *.key
 
-# Outputs & artifacts (keep folder via .gitkeep; track pred/metrics CSVs only, not jsonl transcripts)
-outputs/*
-!outputs/.gitkeep
-!outputs/preds*.csv
-!outputs/_dry_*.csv
-!outputs/metrics/
-!outputs/metrics/**
-!outputs/analysis/
-!outputs/analysis/**
+# Outputs & artifacts
+outputs/
 *.pt
 *.bin
 *.safetensors
